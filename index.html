@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>EUR/USD Live Signal Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lightweight-charts/4.1.3/lightweight-charts.standalone.production.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet"/>
+<style>
+  :root {
+    --bg:        #030810;
+    --panel:     #060f1c;
+    --panel2:    #081525;
+    --border:    #0d2035;
+    --accent:    #00f0ff;
+    --green:     #00ff9d;
+    --red:       #ff2d55;
+    --yellow:    #ffe600;
+    --orange:    #ff8c00;
+    --purple:    #a855f7;
+    --text:      #b8d8f0;
+    --muted:     #3a6a88;
+    --glow-c:    0 0 24px rgba(0,255,157,0.55);
+    --glow-p:    0 0 24px rgba(255,45,85,0.55);
+    --glow-a:    0 0 16px rgba(0,240,255,0.4);
+  }
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;overflow:hidden}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:'Rajdhani',sans-serif;
+    display:flex;flex-direction:column;
+    font-size:14px;
+  }
+  /* scanlines */
+  body::after{
+    content:'';position:fixed;inset:0;pointer-events:none;z-index:9998;
+    background:repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(0,240,255,0.012) 3px,rgba(0,240,255,0.012) 4px);
+  }
+
+  /* ── HEADER ── */
+  #hdr{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:7px 18px;
+    background:linear-gradient(90deg,#030810,#061828,#030810);
+    border-bottom:1px solid var(--border);
+    flex-shrink:0;
+    box-shadow:0 2px 30px rgba(0,240,255,0.07);
+  }
+  .logo{font-family:'Orbitron',monospace;font-size:17px;font-weight:900;letter-spacing:5px;color:var(--accent);text-shadow:var(--glow-a)}
+  .logo em{color:var(--yellow);font-style:normal}
+  #clock{font-family:'Share Tech Mono',monospace;font-size:13px;color:var(--muted);letter-spacing:3px}
+  .livebadge{display:flex;align-items:center;gap:7px;font-family:'Share Tech Mono',monospace;font-size:11px;color:var(--green)}
+  .ldot{width:7px;height:7px;background:var(--green);border-radius:50%;animation:blink 1.1s ease-in-out infinite;box-shadow:var(--glow-c)}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+
+  /* ── LAYOUT ── */
+  #layout{
+    flex:1;display:grid;
+    grid-template-columns:1fr 300px;
+    grid-template-rows:auto 1fr 72px;
+    gap:8px;padding:8px 10px 8px;
+    min-height:0;
+  }
+
+  /* ── SIGNAL BOX ── */
+  #sigwrap{grid-column:1;grid-row:1}
+  #sigbox{
+    border-radius:10px;border:2px solid var(--border);
+    padding:14px 20px;
+    background:var(--panel);
+    display:flex;align-items:center;justify-content:space-between;
+    position:relative;overflow:hidden;transition:border-color .3s,box-shadow .3s;
+  }
+  #sigbox::before{content:'';position:absolute;inset:0;background:radial-gradient(ellipse at 50% 0%,rgba(0,240,255,0.03),transparent 70%);pointer-events:none}
+  #sigbox.call{border-color:var(--green);box-shadow:var(--glow-c),inset 0 0 80px rgba(0,255,157,0.04);animation:fc .65s ease-in-out infinite alternate}
+  #sigbox.put {border-color:var(--red);  box-shadow:var(--glow-p),inset 0 0 80px rgba(255,45,85,0.04); animation:fp .65s ease-in-out infinite alternate}
+  @keyframes fc{from{border-color:var(--green)}to{border-color:rgba(0,255,157,.3)}}
+  @keyframes fp{from{border-color:var(--red)}  to{border-color:rgba(255,45,85,.3)}}
+
+  .sig-l{display:flex;flex-direction:column;gap:3px}
+  .sig-lbl{font-family:'Share Tech Mono',monospace;font-size:10px;letter-spacing:3px;color:var(--muted)}
+  #sigtxt{font-family:'Orbitron',monospace;font-size:26px;font-weight:900;letter-spacing:2px;transition:color .3s}
+  #sigtxt.waiting{color:var(--muted)}
+  #sigtxt.call{color:var(--green);text-shadow:var(--glow-c)}
+  #sigtxt.put {color:var(--red);  text-shadow:var(--glow-p)}
+  #sigsub{font-family:'Share Tech Mono',monospace;font-size:11px;letter-spacing:2px;color:var(--muted);margin-top:2px}
+  #sigsub.call{color:var(--green)}
+  #sigsub.put {color:var(--red)}
+
+  .sig-r{display:flex;align-items:center;gap:18px}
+  .sig-meta{display:flex;flex-direction:column;gap:5px;align-items:flex-end}
+  .smeta{font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--muted);display:flex;gap:6px;align-items:center}
+  .smeta b{color:var(--text);font-size:12px;font-weight:normal}
+  #sigicon{font-size:48px;line-height:1;transition:all .3s}
+
+  /* ── CHART ── */
+  #chartwrap{
+    grid-column:1;grid-row:2;
+    background:var(--panel);border:1px solid var(--border);
+    border-radius:10px;overflow:hidden;
+    display:flex;flex-direction:column;min-height:0;
+  }
+  #chdr{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:8px 14px;border-bottom:1px solid var(--border);
+    background:rgba(0,0,0,.3);flex-shrink:0;
+  }
+  #chdr-title{font-family:'Orbitron',monospace;font-size:11px;letter-spacing:2px;color:var(--accent)}
+  .leg{display:flex;gap:12px}
+  .leg-item{display:flex;align-items:center;gap:5px;font-family:'Share Tech Mono',monospace;font-size:10px}
+  .ldotc{width:7px;height:7px;border-radius:50%}
+  #chart{flex:1;min-height:0}
+
+  /* ── RSI ── */
+  #rsiwrap{
+    grid-column:1;grid-row:3;
+    background:var(--panel);border:1px solid var(--border);
+    border-radius:8px;overflow:hidden;
+    display:flex;flex-direction:column;
+  }
+  #rsihdr{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:3px 12px;background:rgba(0,0,0,.3);border-bottom:1px solid var(--border);
+    flex-shrink:0;
+  }
+  #rsihdr-lbl{font-family:'Orbitron',monospace;font-size:10px;letter-spacing:2px;color:var(--yellow)}
+  #rsival{font-family:'Share Tech Mono',monospace;font-size:14px;font-weight:bold}
+  #rsichart{flex:1;min-height:0}
+
+  /* ── SIDEBAR ── */
+  #sidebar{grid-column:2;grid-row:1/4;display:flex;flex-direction:column;gap:8px;overflow-y:auto;min-height:0}
+  #sidebar::-webkit-scrollbar{width:3px}
+  #sidebar::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:hidden;flex-shrink:0}
+  .phdr{
+    padding:8px 14px;border-bottom:1px solid var(--border);
+    font-family:'Orbitron',monospace;font-size:10px;letter-spacing:3px;color:var(--accent);
+    background:rgba(0,240,255,0.025);
+    display:flex;align-items:center;justify-content:space-between;
+  }
+
+  /* Market data grid */
+  .mkt-grid{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--border)}
+  .mkt-cell{background:var(--panel2);padding:9px 12px;display:flex;flex-direction:column;gap:2px}
+  .mkt-lbl{font-family:'Share Tech Mono',monospace;font-size:9px;letter-spacing:2px;color:var(--muted)}
+  .mkt-val{font-family:'Orbitron',monospace;font-size:13px;font-weight:700}
+  #priceval{color:var(--accent);text-shadow:var(--glow-a)}
+  #changeval{}
+  #rsibadge{}
+  #trendbadge{}
+
+  /* Indicator status */
+  .ind-list{padding:10px;display:flex;flex-direction:column;gap:6px}
+  .ind-row{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:7px 10px;background:rgba(0,0,0,.25);
+    border-radius:7px;border:1px solid var(--border);
+  }
+  .ind-name{font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--muted)}
+  .ind-v{font-family:'Orbitron',monospace;font-size:11px;font-weight:700}
+  .badge{font-size:9px;letter-spacing:1px;padding:2px 7px;border-radius:4px;font-family:'Share Tech Mono',monospace}
+  .bull{background:rgba(0,255,157,.1);color:var(--green);border:1px solid rgba(0,255,157,.2)}
+  .bear{background:rgba(255,45,85,.1); color:var(--red);  border:1px solid rgba(255,45,85,.2)}
+  .neut{background:rgba(58,106,136,.15);color:var(--muted);border:1px solid rgba(58,106,136,.2)}
+
+  /* Stats */
+  .stats-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:var(--border)}
+  .sc{background:var(--panel2);padding:10px 6px;display:flex;flex-direction:column;align-items:center;gap:2px}
+  .sc-lbl{font-family:'Share Tech Mono',monospace;font-size:9px;letter-spacing:1px;color:var(--muted)}
+  .sc-val{font-family:'Orbitron',monospace;font-size:17px;font-weight:900}
+  #wval{color:var(--green)}
+  #lval{color:var(--red)}
+  #wrval{color:var(--yellow)}
+
+  .rbtn-row{display:flex;gap:7px;padding:9px 10px;border-top:1px solid var(--border)}
+  .rbtn-row button{
+    flex:1;padding:8px 4px;border-radius:7px;border:none;cursor:pointer;
+    font-family:'Orbitron',monospace;font-size:10px;letter-spacing:2px;font-weight:700;
+    transition:all .2s;
+  }
+  #btnwin{background:rgba(0,255,157,.08);color:var(--green);border:1px solid rgba(0,255,157,.25)}
+  #btnwin:hover:not(:disabled){background:rgba(0,255,157,.18);box-shadow:var(--glow-c)}
+  #btnloss{background:rgba(255,45,85,.08);color:var(--red);border:1px solid rgba(255,45,85,.25)}
+  #btnloss:hover:not(:disabled){background:rgba(255,45,85,.18);box-shadow:var(--glow-p)}
+  button:disabled{opacity:.28;cursor:not-allowed}
+
+  /* History */
+  .hlist{padding:8px 10px;display:flex;flex-direction:column;gap:5px;max-height:200px;overflow-y:auto}
+  .hlist::-webkit-scrollbar{width:3px}
+  .hlist::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+  .hitem{
+    display:flex;align-items:center;justify-content:space-between;
+    padding:5px 9px;border-radius:6px;
+    font-family:'Share Tech Mono',monospace;font-size:10px;
+    border:1px solid var(--border);background:rgba(0,0,0,.2);
+    animation:slide .25s ease;
+  }
+  @keyframes slide{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}
+  .hitem.win{border-color:rgba(0,255,157,.18)}
+  .hitem.loss{border-color:rgba(255,45,85,.18)}
+  .hdir{font-size:12px}
+  .htime{color:var(--muted);font-size:9px}
+  .hres{font-size:10px;font-weight:bold;letter-spacing:1px;padding:1px 6px;border-radius:4px}
+  .hres.win{background:rgba(0,255,157,.1);color:var(--green)}
+  .hres.loss{background:rgba(255,45,85,.1);color:var(--red)}
+  .hempty{text-align:center;padding:16px;font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--muted);letter-spacing:2px}
+
+  /* Tips */
+  .tips{padding:10px;display:flex;flex-direction:column;gap:5px}
+  .tip{display:flex;gap:7px;font-size:11px;line-height:1.4;color:var(--muted)}
+  .tip i{flex-shrink:0;margin-top:1px}
+
+  /* Conn status */
+  #connstatus{
+    grid-column:1/3;
+    display:flex;align-items:center;gap:8px;justify-content:center;
+    font-family:'Share Tech Mono',monospace;font-size:10px;letter-spacing:2px;
+    padding:4px;color:var(--muted);
+  }
+  #conndot{width:6px;height:6px;border-radius:50%;background:var(--muted)}
+  #conndot.ok{background:var(--green);box-shadow:var(--glow-c)}
+  #conndot.err{background:var(--red);animation:blink 0.5s infinite}
+
+  footer{
+    text-align:center;padding:5px;flex-shrink:0;
+    font-family:'Share Tech Mono',monospace;font-size:9px;letter-spacing:2px;color:var(--muted);
+    border-top:1px solid var(--border);
+  }
+  footer span{color:var(--accent)}
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<div id="hdr">
+  <div class="logo">BINARY<em>PRO</em></div>
+  <div id="clock">--:--:--</div>
+  <div class="livebadge"><div class="ldot"></div>BINANCE LIVE</div>
+</div>
+
+<!-- MAIN GRID -->
+<div id="layout">
+
+  <!-- Signal Box -->
+  <div id="sigwrap">
+    <div id="sigbox">
+      <div class="sig-l">
+        <div class="sig-lbl">⚡ SIGNAL STATUS</div>
+        <div id="sigtxt" class="waiting">WAITING...</div>
+        <div id="sigsub">Connecting to Binance...</div>
+      </div>
+      <div class="sig-r">
+        <div class="sig-meta">
+          <div class="smeta">PAIR <b>EUR/USD</b></div>
+          <div class="smeta">FRAME <b>M1</b></div>
+          <div class="smeta">EXPIRY <b>5 min</b></div>
+          <div class="smeta">TIME <b id="sigtime">--:--:--</b></div>
+        </div>
+        <div id="sigicon">⏳</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chart -->
+  <div id="chartwrap">
+    <div id="chdr">
+      <div id="chdr-title">EUR/USD · M1 · LIVE CHART</div>
+      <div class="leg">
+        <div class="leg-item"><div class="ldotc" style="background:#00f0ff"></div><span style="color:#00f0ff">BB(20,2)</span></div>
+        <div class="leg-item"><div class="ldotc" style="background:#ffe600"></div><span style="color:#ffe600">EMA9</span></div>
+        <div class="leg-item"><div class="ldotc" style="background:#ff8c00"></div><span style="color:#ff8c00">EMA21</span></div>
+      </div>
+    </div>
+    <div id="chart"></div>
+  </div>
+
+  <!-- RSI -->
+  <div id="rsiwrap">
+    <div id="rsihdr">
+      <div id="rsihdr-lbl">RSI (2) — ULTRA FAST</div>
+      <div id="rsival" style="color:var(--muted)">--</div>
+    </div>
+    <div id="rsichart"></div>
+  </div>
+
+  <!-- SIDEBAR -->
+  <div id="sidebar">
+
+    <!-- Market Data -->
+    <div class="panel">
+      <div class="phdr">LIVE MARKET DATA</div>
+      <div class="mkt-grid">
+        <div class="mkt-cell"><div class="mkt-lbl">PRICE</div><div class="mkt-val" id="priceval">--</div></div>
+        <div class="mkt-cell"><div class="mkt-lbl">CHANGE</div><div class="mkt-val" id="changeval">--</div></div>
+        <div class="mkt-cell"><div class="mkt-lbl">RSI (2)</div><div class="mkt-val" id="rsibadge" style="color:var(--yellow)">--</div></div>
+        <div class="mkt-cell"><div class="mkt-lbl">TREND</div><div class="mkt-val" id="trendbadge">--</div></div>
+      </div>
+    </div>
+
+    <!-- Indicator Status -->
+    <div class="panel">
+      <div class="phdr">INDICATOR STATUS</div>
+      <div class="ind-list">
+        <div class="ind-row">
+          <div><div class="ind-name">RSI (2)</div><div class="ind-v" id="ind-rsi">--</div></div>
+          <div class="badge neut" id="ind-rsi-s">NEUTRAL</div>
+        </div>
+        <div class="ind-row">
+          <div><div class="ind-name">BOLLINGER BANDS</div><div class="ind-v" id="ind-bb">--</div></div>
+          <div class="badge neut" id="ind-bb-s">NEUTRAL</div>
+        </div>
+        <div class="ind-row">
+          <div><div class="ind-name">EMA 9 / 21</div><div class="ind-v" id="ind-ema">-- / --</div></div>
+          <div class="badge neut" id="ind-ema-s">NEUTRAL</div>
+        </div>
+        <div class="ind-row">
+          <div><div class="ind-name">CANDLE</div><div class="ind-v" id="ind-candle">--</div></div>
+          <div class="badge neut" id="ind-candle-s">--</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Win/Loss Tracker -->
+    <div class="panel">
+      <div class="phdr">
+        WIN / LOSS TRACKER
+        <button onclick="resetStats()" style="background:none;border:1px solid var(--border);color:var(--muted);padding:1px 7px;border-radius:4px;cursor:pointer;font-size:9px;letter-spacing:1px;font-family:'Share Tech Mono',monospace">RESET</button>
+      </div>
+      <div class="stats-grid">
+        <div class="sc"><div class="sc-lbl">WINS</div><div class="sc-val" id="wval">0</div></div>
+        <div class="sc"><div class="sc-lbl">LOSSES</div><div class="sc-val" id="lval">0</div></div>
+        <div class="sc"><div class="sc-lbl">WIN%</div><div class="sc-val" id="wrval">0%</div></div>
+      </div>
+      <div class="rbtn-row">
+        <button id="btnwin" disabled onclick="recordResult('win')">✓ WIN</button>
+        <button id="btnloss" disabled onclick="recordResult('loss')">✗ LOSS</button>
+      </div>
+      <div class="hlist" id="hlist"><div class="hempty">No signals yet</div></div>
+    </div>
+
+    <!-- Signal Rules -->
+    <div class="panel">
+      <div class="phdr">SIGNAL RULES</div>
+      <div class="tips">
+        <div class="tip"><i style="color:var(--green)">▲</i><span><b style="color:var(--green)">CALL:</b> Price ≤ Lower BB + RSI &lt; 35</span></div>
+        <div class="tip"><i style="color:var(--red)">▼</i><span><b style="color:var(--red)">PUT:</b> Price ≥ Upper BB + RSI &gt; 65</span></div>
+        <div class="tip"><i>⏱</i><span>M1 candles · 5-min expiry recommended</span></div>
+        <div class="tip"><i style="color:var(--yellow)">⚠</i><span>Avoid trading during high-impact news events</span></div>
+        <div class="tip"><i style="color:var(--purple)">🔌</i><span>Data: Binance EURUSDT WebSocket (live)</span></div>
+      </div>
+    </div>
+
+  </div><!-- /sidebar -->
+
+  <!-- Connection Status -->
+  <div id="connstatus"><div id="conndot"></div><span id="connlbl">CONNECTING TO BINANCE...</span></div>
+
+</div><!-- /layout -->
+
+<footer>BINARY<span>PRO</span> SIGNAL DASHBOARD &nbsp;·&nbsp; EUR/USD M1 &nbsp;·&nbsp; <span>FOR EDUCATIONAL USE ONLY</span></footer>
+
+<script>
+// ═══════════════════════════════════════════════
+//   CHART INIT
+// ═══════════════════════════════════════════════
+const chartEl = document.getElementById('chart');
+const chart = LightweightCharts.createChart(chartEl, {
+  layout:{ background:{color:'#060f1c'}, textColor:'#3a6a88' },
+  grid:{ vertLines:{color:'#0d2035'}, horzLines:{color:'#0d2035'} },
+  crosshair:{ mode:LightweightCharts.CrosshairMode.Normal },
+  rightPriceScale:{ borderColor:'#0d2035', scaleMargins:{top:0.08,bottom:0.08} },
+  timeScale:{ borderColor:'#0d2035', timeVisible:true, secondsVisible:false },
+  handleScroll:true, handleScale:true,
+});
+
+const candleSeries = chart.addCandlestickSeries({
+  upColor:'#00ff9d', wickUpColor:'#00ff9d',
+  downColor:'#ff2d55', wickDownColor:'#ff2d55',
+  borderVisible:false,
+});
+
+const bbU  = chart.addLineSeries({color:'rgba(0,240,255,0.65)',lineWidth:1,priceLineVisible:false,lastValueVisible:false});
+const bbM  = chart.addLineSeries({color:'rgba(0,240,255,0.25)',lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,priceLineVisible:false,lastValueVisible:false});
+const bbL  = chart.addLineSeries({color:'rgba(0,240,255,0.65)',lineWidth:1,priceLineVisible:false,lastValueVisible:false});
+const ema9s = chart.addLineSeries({color:'#ffe600',lineWidth:2,priceLineVisible:false,lastValueVisible:false});
+const ema21s= chart.addLineSeries({color:'#ff8c00',lineWidth:2,priceLineVisible:false,lastValueVisible:false});
+
+// RSI chart
+const rsiEl = document.getElementById('rsichart');
+const rsiChart = LightweightCharts.createChart(rsiEl,{
+  layout:{background:{color:'#060f1c'},textColor:'#3a6a88'},
+  grid:{vertLines:{color:'transparent'},horzLines:{color:'#0d2035'}},
+  rightPriceScale:{borderColor:'#0d2035',scaleMargins:{top:0.05,bottom:0.05}},
+  timeScale:{visible:false},
+  handleScroll:false,handleScale:false,
+});
+const rsiLine = rsiChart.addLineSeries({color:'#ffe600',lineWidth:2,priceLineVisible:false,lastValueVisible:false});
+const rsiOB   = rsiChart.addLineSeries({color:'rgba(255,45,85,0.4)',lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:false});
+const rsiOS   = rsiChart.addLineSeries({color:'rgba(0,255,157,0.4)',lineWidth:1,lineStyle:2,priceLineVisible:false,lastValueVisible:false});
+
+// Resize
+const ro = new ResizeObserver(()=>{
+  chart.resize(chartEl.clientWidth, chartEl.clientHeight||240);
+  rsiChart.resize(rsiEl.clientWidth, rsiEl.clientHeight||40);
+});
+ro.observe(chartEl); ro.observe(rsiEl);
+
+// ═══════════════════════════════════════════════
+//   DATA STATE
+// ═══════════════════════════════════════════════
+let candles = [];       // {time,open,high,low,close}
+let currentCandle = null;
+let wsConnected = false;
+let lastSignalType = null;
+let pendingSignal = false;
+let lastSig = null;
+let wins=0, losses=0;
+
+// ═══════════════════════════════════════════════
+//   INDICATORS
+// ═══════════════════════════════════════════════
+function calcEMA(data, p){
+  if(data.length<p) return data.map(()=>null);
+  const k=2/(p+1); let ema=data[0];
+  return data.map(v=>{ ema=v*k+ema*(1-k); return ema; });
+}
+
+function calcRSI(closes, p){
+  const out=new Array(closes.length).fill(null);
+  if(closes.length<=p) return out;
+  let ag=0,al=0;
+  for(let i=1;i<=p;i++){
+    const d=closes[i]-closes[i-1];
+    if(d>0)ag+=d; else al-=d;
+  }
+  ag/=p; al/=p;
+  out[p]=al===0?100:100-100/(1+ag/al);
+  for(let i=p+1;i<closes.length;i++){
+    const d=closes[i]-closes[i-1];
+    ag=(ag*(p-1)+(d>0?d:0))/p;
+    al=(al*(p-1)+(d<0?-d:0))/p;
+    out[i]=al===0?100:100-100/(1+ag/al);
+  }
+  return out;
+}
+
+function calcBB(data, p, sd){
+  const out={u:[],m:[],l:[]};
+  for(let i=0;i<data.length;i++){
+    if(i<p-1){out.u.push(null);out.m.push(null);out.l.push(null);continue;}
+    const sl=data.slice(i-p+1,i+1);
+    const mn=sl.reduce((s,v)=>s+v,0)/p;
+    const va=sl.reduce((s,v)=>s+(v-mn)**2,0)/p;
+    const std=Math.sqrt(va);
+    out.u.push(mn+sd*std);
+    out.m.push(mn);
+    out.l.push(mn-sd*std);
+  }
+  return out;
+}
+
+// ═══════════════════════════════════════════════
+//   CHART UPDATE
+// ═══════════════════════════════════════════════
+function rebuildChartData(){
+  const all=[...candles];
+  if(currentCandle) all.push({...currentCandle});
+  if(all.length<2) return;
+
+  const closes=all.map(c=>c.close);
+  const e9=calcEMA(closes,9);
+  const e21=calcEMA(closes,21);
+  const bb=calcBB(closes,20,2);
+  const rsiVals=calcRSI(closes,2);
+
+  // Candle series
+  const cData=all.map(c=>({time:c.time,open:c.open,high:c.high,low:c.low,close:c.close}));
+  try{ candleSeries.setData(cData); }catch(e){}
+
+  // BB
+  const bData=all.map((c,i)=>({time:c.time,value:bb.u[i]})).filter(x=>x.value!=null);
+  const mData=all.map((c,i)=>({time:c.time,value:bb.m[i]})).filter(x=>x.value!=null);
+  const lData=all.map((c,i)=>({time:c.time,value:bb.l[i]})).filter(x=>x.value!=null);
+  try{ bbU.setData(bData); bbM.setData(mData); bbL.setData(lData); }catch(e){}
+
+  // EMAs
+  const e9d=all.map((c,i)=>({time:c.time,value:e9[i]})).filter(x=>x.value!=null);
+  const e21d=all.map((c,i)=>({time:c.time,value:e21[i]})).filter(x=>x.value!=null);
+  try{ ema9s.setData(e9d); ema21s.setData(e21d); }catch(e){}
+
+  // RSI
+  const rsiD=all.map((c,i)=>({time:c.time,value:rsiVals[i]})).filter(x=>x.value!=null);
+  if(rsiD.length>0){
+    try{
+      rsiLine.setData(rsiD);
+      rsiOB.setData(rsiD.map(x=>({time:x.time,value:70})));
+      rsiOS.setData(rsiD.map(x=>({time:x.time,value:30})));
+    }catch(e){}
+  }
+
+  chart.timeScale().scrollToRealTime();
+
+  // ── SIGNAL LOGIC ──
+  const n=all.length-1;
+  const last=all[n];
+  const curRSI=rsiVals[n];
+  const curBBu=bb.u[n]; const curBBl=bb.l[n];
+  const curE9=e9[n]; const curE21=e21[n];
+
+  if(curRSI==null||curBBu==null) return;
+
+  const isGreen=last.close>=last.open;
+  const touchU=last.close>=curBBu||last.high>=curBBu;
+  const touchL=last.close<=curBBl||last.low<=curBBl;
+
+  let sig=null;
+  if(touchL && curRSI<35) sig='call';
+  if(touchU && curRSI>65) sig='put';
+
+  updateUI(last, curRSI, curBBu, curBBl, curE9, curE21, isGreen, touchU, touchL, sig);
+}
+
+// ═══════════════════════════════════════════════
+//   UI UPDATE
+// ═══════════════════════════════════════════════
+function setbadge(id,type,label){
+  const el=document.getElementById(id);
+  el.textContent=label; el.className='badge '+type;
+}
+
+function updateUI(last,rsi,bbu,bbl,e9,e21,isGreen,tU,tL,sig){
+  // Price
+  document.getElementById('priceval').textContent=last.close.toFixed(5);
+  const chg=((last.close-last.open)/last.open*100);
+  const cEl=document.getElementById('changeval');
+  cEl.textContent=(chg>=0?'+':'')+chg.toFixed(3)+'%';
+  cEl.style.color=chg>=0?'var(--green)':'var(--red)';
+
+  // RSI
+  const rstr=rsi.toFixed(1);
+  document.getElementById('rsival').textContent=rstr;
+  document.getElementById('rsibadge').textContent=rstr;
+  const rc=rsi<35?'var(--green)':rsi>65?'var(--red)':'var(--yellow)';
+  document.getElementById('rsival').style.color=rc;
+  document.getElementById('rsibadge').style.color=rc;
+
+  // Trend
+  const tEl=document.getElementById('trendbadge');
+  if(e9&&e21){ tEl.textContent=e9>e21?'▲ BULL':'▼ BEAR'; tEl.style.color=e9>e21?'var(--green)':'var(--red)'; }
+
+  // Indicator rows
+  document.getElementById('ind-rsi').textContent=rstr;
+  setbadge('ind-rsi-s',rsi<35?'bull':rsi>65?'bear':'neut',rsi<35?'OVERSOLD':rsi>65?'OVERBOUGHT':'NEUTRAL');
+  document.getElementById('ind-bb').textContent=`U:${bbu.toFixed(4)} L:${bbl.toFixed(4)}`;
+  setbadge('ind-bb-s',tU?'bear':tL?'bull':'neut',tU?'UPPER HIT':tL?'LOWER HIT':'INSIDE');
+  if(e9&&e21){ document.getElementById('ind-ema').textContent=`${e9.toFixed(4)} / ${e21.toFixed(4)}`; setbadge('ind-ema-s',e9>e21?'bull':'bear',e9>e21?'BULLISH':'BEARISH'); }
+  document.getElementById('ind-candle').textContent=isGreen?'🟢 GREEN':'🔴 RED';
+  setbadge('ind-candle-s',isGreen?'bull':'bear',isGreen?'BULLISH':'BEARISH');
+
+  // Signal
+  updateSignalBox(sig, last);
+}
+
+function updateSignalBox(sig, last){
+  const box=document.getElementById('sigbox');
+  const txt=document.getElementById('sigtxt');
+  const sub=document.getElementById('sigsub');
+  const ico=document.getElementById('sigicon');
+
+  if(sig && sig!==lastSignalType){
+    lastSignalType=sig;
+    pendingSignal=true;
+    const now=new Date();
+    document.getElementById('sigtime').textContent=now.toTimeString().slice(0,8);
+    lastSig={type:sig, time:now.toTimeString().slice(0,8), price:last.close.toFixed(5)};
+    document.getElementById('btnwin').disabled=false;
+    document.getElementById('btnloss').disabled=false;
+    playPing(sig);
+  }
+
+  if(sig==='call'){
+    box.className='call'; txt.className='call';
+    txt.textContent='▲ TAKE TRADE NOW';
+    sub.className='call'; sub.textContent='CALL / UP — Lower BB Touched · RSI Oversold';
+    ico.textContent='🟢';
+  } else if(sig==='put'){
+    box.className='put'; txt.className='put';
+    txt.textContent='▼ TAKE TRADE NOW';
+    sub.className='put'; sub.textContent='PUT / DOWN — Upper BB Touched · RSI Overbought';
+    ico.textContent='🔴';
+  } else {
+    if(!pendingSignal && sig!==lastSignalType){
+      box.className=''; txt.className='waiting';
+      txt.textContent='WAITING...';
+      sub.className=''; sub.textContent='Scanning market conditions';
+      ico.textContent='⏳';
+      lastSignalType=null;
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════
+//   BINANCE WEBSOCKET
+// ═══════════════════════════════════════════════
+// Note: Binance EURUSDT is EUR/USDT pair — closest to EUR/USD
+let ws=null;
+let wsRetryTimer=null;
+
+function connectWS(){
+  setConn('connecting','CONNECTING TO BINANCE...');
+  try{ ws=new WebSocket('wss://stream.binance.com:9443/ws/eurusdt@kline_1m'); }
+  catch(e){ fallbackMode(); return; }
+
+  ws.onopen=()=>{
+    setConn('ok','BINANCE LIVE · EURUSDT · M1');
+    document.getElementById('sigsub').textContent='Live data connected — scanning...';
+    clearTimeout(wsRetryTimer);
+  };
+
+  ws.onmessage=(evt)=>{
+    try{
+      const d=JSON.parse(evt.data);
+      const k=d.k;
+      const t=Math.floor(k.t/1000); // unix seconds
+      const o=parseFloat(k.o), h=parseFloat(k.h), l=parseFloat(k.l), c=parseFloat(k.c);
+      const closed=k.x;
+
+      if(closed){
+        // finalize candle
+        if(!candles.length||candles[candles.length-1].time!==t){
+          candles.push({time:t,open:o,high:h,low:l,close:c});
+          if(candles.length>500) candles.shift();
+        }
+        currentCandle=null;
+      } else {
+        // update open candle
+        if(!currentCandle||currentCandle.time!==t){
+          currentCandle={time:t,open:o,high:h,low:l,close:c};
+        } else {
+          currentCandle.high=Math.max(currentCandle.high,h);
+          currentCandle.low =Math.min(currentCandle.low,l);
+          currentCandle.close=c;
+        }
+      }
+      rebuildChartData();
+    }catch(e){}
+  };
+
+  ws.onerror=()=>{ setConn('err','CONNECTION ERROR — RETRYING...'); };
+  ws.onclose=()=>{
+    setConn('err','DISCONNECTED — RECONNECTING IN 3s...');
+    wsRetryTimer=setTimeout(connectWS, 3000);
+  };
+
+  // Fetch historical candles via REST
+  fetchHistory();
+}
+
+async function fetchHistory(){
+  try{
+    const resp=await fetch('https://api.binance.com/api/v3/klines?symbol=EURUSDT&interval=1m&limit=200');
+    const data=await resp.json();
+    candles=data.map(k=>({
+      time:Math.floor(k[0]/1000),
+      open:parseFloat(k[1]),
+      high:parseFloat(k[2]),
+      low:parseFloat(k[3]),
+      close:parseFloat(k[4]),
+    }));
+    rebuildChartData();
+  }catch(e){
+    // If REST blocked, will still work with WS data accumulating
+    console.log('History fetch failed — using live WS data only');
+  }
+}
+
+function setConn(state, label){
+  const dot=document.getElementById('conndot');
+  dot.className=state==='ok'?'ok':state==='err'?'err':'';
+  document.getElementById('connlbl').textContent=label;
+  wsConnected=state==='ok';
+}
+
+// Fallback: if WebSocket blocked by network, use simulated data
+function fallbackMode(){
+  setConn('err','LIVE WS BLOCKED — DEMO MODE ACTIVE');
+  document.getElementById('sigsub').textContent='Demo mode — simulated EUR/USD data';
+  // seed data
+  let price=1.08520+(Math.random()-.5)*.002;
+  const now=Math.floor(Date.now()/1000);
+  for(let i=200;i>=1;i--){
+    const t=now-i*60;
+    const o=price;
+    const mv=(Math.random()-.48)*.0007;
+    const c=o+mv;
+    price=c;
+    candles.push({time:t,open:o,high:Math.max(o,c)+Math.random()*.0002,low:Math.min(o,c)-Math.random()*.0002,close:c});
+  }
+  rebuildChartData();
+  // simulate ticks
+  setInterval(()=>{
+    const now2=Math.floor(Date.now()/1000);
+    const ms=Math.floor(now2/60)*60;
+    const last=candles[candles.length-1];
+    const tick=(Math.random()-.49)*.00012;
+    if(ms>last.time){ candles.push({time:ms,open:last.close,high:last.close+Math.abs(tick),low:last.close-Math.abs(tick),close:last.close+tick}); if(candles.length>500)candles.shift(); currentCandle=null; }
+    else { currentCandle={time:ms,open:last.close,high:Math.max(last.close,last.close+tick),low:Math.min(last.close,last.close+tick),close:last.close+tick}; }
+    rebuildChartData();
+  },1000);
+}
+
+// ═══════════════════════════════════════════════
+//   AUDIO
+// ═══════════════════════════════════════════════
+function playPing(type){
+  try{
+    const ctx=new(window.AudioContext||window.webkitAudioContext)();
+    const freqs=type==='call'?[440,554,659,880]:[880,659,554,440];
+    freqs.forEach((f,i)=>{
+      const osc=ctx.createOscillator();
+      const gain=ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.type='sine'; osc.frequency.value=f;
+      const t=ctx.currentTime+i*.1;
+      gain.gain.setValueAtTime(0,t);
+      gain.gain.linearRampToValueAtTime(0.3,t+.02);
+      gain.gain.exponentialRampToValueAtTime(.001,t+.22);
+      osc.start(t); osc.stop(t+.23);
+    });
+  }catch(e){}
+}
+
+// ═══════════════════════════════════════════════
+//   WIN/LOSS
+// ═══════════════════════════════════════════════
+function recordResult(r){
+  if(!lastSig) return;
+  if(r==='win') wins++; else losses++;
+  const tot=wins+losses;
+  document.getElementById('wval').textContent=wins;
+  document.getElementById('lval').textContent=losses;
+  document.getElementById('wrval').textContent=tot?Math.round(wins/tot*100)+'%':'0%';
+
+  const list=document.getElementById('hlist');
+  const em=list.querySelector('.hempty'); if(em)em.remove();
+
+  const item=document.createElement('div');
+  item.className=`hitem ${r}`;
+  item.innerHTML=`
+    <span class="hdir" style="color:${lastSig.type==='call'?'var(--green)':'var(--red)'}">${lastSig.type==='call'?'▲ CALL':'▼ PUT'}</span>
+    <span class="htime">${lastSig.time}</span>
+    <span class="hres ${r}">${r.toUpperCase()}</span>
+  `;
+  list.insertBefore(item,list.firstChild);
+  while(list.children.length>20) list.removeChild(list.lastChild);
+
+  pendingSignal=false; lastSig=null;
+  document.getElementById('btnwin').disabled=true;
+  document.getElementById('btnloss').disabled=true;
+
+  // reset signal box
+  const box=document.getElementById('sigbox');
+  box.className=''; document.getElementById('sigtxt').className='waiting';
+  document.getElementById('sigtxt').textContent='WAITING...';
+  document.getElementById('sigsub').className='';
+  document.getElementById('sigsub').textContent='Scanning market conditions';
+  document.getElementById('sigicon').textContent='⏳';
+  lastSignalType=null;
+}
+
+function resetStats(){
+  wins=0; losses=0;
+  document.getElementById('wval').textContent='0';
+  document.getElementById('lval').textContent='0';
+  document.getElementById('wrval').textContent='0%';
+  document.getElementById('hlist').innerHTML='<div class="hempty">No signals yet</div>';
+}
+
+// ═══════════════════════════════════════════════
+//   CLOCK
+// ═══════════════════════════════════════════════
+setInterval(()=>{ document.getElementById('clock').textContent=new Date().toTimeString().slice(0,8); },500);
+
+// ═══════════════════════════════════════════════
+//   START
+// ═══════════════════════════════════════════════
+connectWS();
+</script>
+</body>
+</html>
